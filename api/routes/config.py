@@ -19,9 +19,17 @@ async def get_user_config(
     user_id: str = Depends(get_user_id),
     config: UserConfig = Depends(get_config),
 ) -> UserConfig:
-    """Return the current user configuration."""
+    """Return the current user configuration, without server-side secrets."""
     logger.info("config.get", user_id=user_id)
-    return config
+    return config.model_copy(
+        update={
+            "llm": config.llm.model_copy(update={"api_key": None}),
+            "search": config.search.model_copy(
+                update={"patentsview_api_key": None, "serpapi_key": None}
+            ),
+            "storage": config.storage.model_copy(update={"supabase_service_role_key": None}),
+        }
+    )
 
 
 @router.put("/config", response_model=ConfigUpdateResponse, tags=["config"])

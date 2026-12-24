@@ -11,7 +11,7 @@ import re
 
 import structlog
 
-from core.drafting.base import Drafter
+from core.drafting.base import Drafter, require_sections
 from core.llm.base import LLMProvider
 from core.models.application import (
     DraftApplication,
@@ -72,7 +72,7 @@ _FILING_CHECKLIST = [
 
 def _extract_section(text: str, header: str, next_headers: list[str]) -> str:
     """Extract text between *header* and the next recognised section heading."""
-    pattern = rf"(?:^|\n){re.escape(header)}[:\s]*\n(.*?)(?=\n(?:{'|'.join(re.escape(h) for h in next_headers)})[:\s]|\Z)"
+    pattern = rf"(?:^|\n){re.escape(header)}[ \t]*(?::|(?=\n))(.*?)(?=\n(?:{'|'.join(re.escape(h) for h in next_headers)})[:\s]|\Z)"
     match = re.search(pattern, text, re.DOTALL | re.IGNORECASE)
     return match.group(1).strip() if match else ""
 
@@ -240,6 +240,7 @@ class ProvisionalDrafter(Drafter):
             log.info("provisional.draft.llm_complete", tokens_used=response.tokens_used)
 
             parsed = _parse_llm_response(response.content)
+            require_sections(parsed, "title", "detailed_description")
 
             spec = Specification(
                 background=parsed["background"] or "See detailed description.",

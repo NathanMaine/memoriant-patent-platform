@@ -36,7 +36,7 @@ async def pipeline(
         user_override=request.user_override,
     )
 
-    status = result.current_stage
+    status = "failed" if result.error is not None else result.current_stage
     log.info("pipeline.complete", status=status, stages=result.stages_completed)
 
     return PipelineResponse(
@@ -44,4 +44,13 @@ async def pipeline(
         pipeline_id=pipeline_id,
         status=status,
         stages_completed=result.stages_completed,
+        error=result.error,
+        gate_blocked=result.gate_blocked,
+        warnings=result.warnings,
+        analysis=[a.model_dump(mode="json") for a in result.analysis_results],
+        application=(
+            result.draft_application.model_dump(mode="json")
+            if result.draft_application
+            else None
+        ),
     )

@@ -16,12 +16,15 @@ class SearchResponse(BaseModel):
     results: list[dict]
     total: int
     strategies_used: list[str]
+    errors: list[str] = []  # providers that failed
 
 
 class AnalyzeResponse(BaseModel):
     project_id: str
     analysis_id: str
     checks_completed: list[str]
+    checks_skipped: dict[str, str] = {}  # check -> reason
+    results: list[dict] = []  # status and findings per completed check
     summary: str
 
 
@@ -30,6 +33,7 @@ class DraftResponse(BaseModel):
     draft_id: str
     filing_format: str
     sections: list[str]
+    application: dict | None = None  # the drafted text and claims
 
 
 class PipelineResponse(BaseModel):
@@ -37,6 +41,11 @@ class PipelineResponse(BaseModel):
     pipeline_id: str
     status: str
     stages_completed: list[str]
+    error: str | None = None
+    gate_blocked: bool = False
+    warnings: list[str] = []
+    analysis: list[dict] = []  # status and findings per check that ran
+    application: dict | None = None
 
 
 class ConfigUpdateResponse(BaseModel):

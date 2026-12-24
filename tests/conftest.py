@@ -118,3 +118,16 @@ def sample_draft(sample_specification):
             Claim(number=2, type="dependent", depends_on=1, text="The system of claim 1, wherein the transmitter coil operates at 6.78 MHz."),
         ],
     )
+
+
+# ---------------------------------------------------------------------------
+# Never let a developer's real provider keys reach the API dependency builders
+# ---------------------------------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def _no_real_provider_env(monkeypatch):
+    for key in (
+        "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "PATENTSVIEW_API_KEY", "SERPAPI_KEY",
+        "LLM_PROVIDER", "LLM_MODEL", "LLM_ENDPOINT",
+    ):
+        monkeypatch.delenv(key, raising=False)

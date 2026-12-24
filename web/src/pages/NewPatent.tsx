@@ -1,6 +1,17 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
+import {
+  analyzeRequest,
+  draftRequest,
+  pipelineRequest,
+  toAnalysis,
+  toDraft,
+  type AnalysisView,
+  type AnalyzeResponse,
+  type ApiApplication,
+  type DraftView,
+} from '../services/contract';
 import { usePipeline } from '../hooks/usePipeline';
 import { usePatentSearch } from '../hooks/usePatentSearch';
 import { PipelineProgress, type PipelineStep } from '../components/PipelineProgress';
@@ -26,28 +37,19 @@ const FILING_FORMATS = [
 
 type SeverityLevel = 'clear' | 'caution' | 'conflict';
 
-const SEVERITY_STYLES: Record<SeverityLevel, string> = {
+const SEVERITY_STYLES: Record<SeverityLevel | 'incomplete', string> = {
+  incomplete: 'bg-gray-100 text-gray-800 border-gray-200',
   clear: 'bg-green-100 text-green-800 border-green-200',
   caution: 'bg-yellow-100 text-yellow-800 border-yellow-200',
   conflict: 'bg-red-100 text-red-800 border-red-200',
 };
 
-interface AnalysisResult {
-  overall_severity: SeverityLevel;
-  summary: string;
-  findings: Array<{
-    aspect: string;
-    severity: SeverityLevel;
-    detail: string;
-  }>;
-}
-
-interface DraftResult {
-  title: string;
-  abstract: string;
-  specification_preview: string;
-  claims_count: number;
-  project_id?: string;
+interface PipelineResponse {
+  status: string;
+  error: string | null;
+  gate_blocked: boolean;
+  warnings: string[];
+  application: ApiApplication | null;
 }
 
 function buildSteps(currentStep: number, pipelineStatus: string): PipelineStep[] {
@@ -67,7 +69,8 @@ function buildSteps(currentStep: number, pipelineStatus: string): PipelineStep[]
 export function NewPatent() {
   const navigate = useNavigate();
   const [step, setStep] = useState(0);
-  const [projectId, setProjectId] = useState<string | undefined>();
+  // getRandomValues, unlike randomUUID, also works over plain HTTP.
+  const [projectId] = useState(() => crypto.getRandomValues(new Uint32Array(4)).join('-'));
 
   // Step 1 form state
   const [description, setDescription] = useState('');
@@ -81,11 +84,11 @@ export function NewPatent() {
   const { stage, progress, status: pipelineStatus } = usePipeline(projectId);
 
   // Step 3 analysis
-  const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
+  const [analysis, setAnalysis] = useState<AnalysisView | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
 
   // Step 4 draft
-  const [draft, setDraft] = useState<DraftResult | null>(null);
+  const [draft, setDraft] = useState<DraftView | null>(null);
   const [draftError, setDraftError] = useState<string | null>(null);
 
   // Step 5 review
@@ -95,12 +98,13 @@ export function NewPatent() {
   // Full pipeline
   const [pipelineRunning, setPipelineRunning] = useState(false);
   const [pipelineError, setPipelineError] = useState<string | null>(null);
+  const [pipelineNotes, setPipelineNotes] = useState<string[]>([]);
 
   const steps = buildSteps(step, pipelineStatus);
 
   async function handleSearch() {
     if (!description.trim()) return;
-    await search({ description, technical_field: technicalField });
+    await search({ description });
     setStep(1);
   }
 
@@ -108,12 +112,10 @@ export function NewPatent() {
     setAnalysisError(null);
     setStep(2);
     try {
-      const result = await api.analyze({
-        description,
-        technical_field: technicalField,
-        prior_art: searchResults.map((r) => r.patent_number),
-      }) as AnalysisResult;
-      setAnalysis(result);
+      const result = await api.analyze(
+        analyzeRequest(projectId, description, searchResults),
+      ) as AnalyzeResponse;
+      setAnalysis(toAnalysis(result));
     } catch (err) {
       setAnalysisError(err instanceof Error ? err.message : 'Analysis failed');
     }
@@ -123,14 +125,10 @@ export function NewPatent() {
     setDraftError(null);
     setStep(3);
     try {
-      const result = await api.draft({
-        description,
-        technical_field: technicalField,
-        filing_format: filingFormat,
-        analysis,
-      }) as DraftResult;
-      setDraft(result);
-      if (result.project_id) setProjectId(result.project_id);
+      const result = await api.draft(
+        draftRequest(projectId, description, filingFormat),
+      ) as { application: ApiApplication };
+      setDraft(toDraft(result.application));
     } catch (err) {
       setDraftError(err instanceof Error ? err.message : 'Draft generation failed');
     }
@@ -140,16 +138,18 @@ export function NewPatent() {
     if (!description.trim()) return;
     setPipelineRunning(true);
     setPipelineError(null);
+    setPipelineNotes([]);
     try {
-      const result = await api.pipeline({
-        description,
-        technical_field: technicalField,
-        filing_format: filingFormat,
-      }) as { project_id?: string };
-      if (result.project_id) {
-        setProjectId(result.project_id);
-        navigate(`/draft/${result.project_id}`);
+      const result = await api.pipeline(
+        pipelineRequest(projectId, description, filingFormat),
+      ) as PipelineResponse;
+      setPipelineNotes(result.warnings);
+      if (result.application) {
+        setDraft(toDraft(result.application));
+        setStep(3);
       }
+      if (result.error) setPipelineError(result.error);
+      else if (result.gate_blocked) setPipelineError('Stopped by the prior art gate.');
     } catch (err) {
       setPipelineError(err instanceof Error ? err.message : 'Pipeline failed');
     } finally {
@@ -181,6 +181,19 @@ export function NewPatent() {
             currentStage={stage || undefined}
           />
         </div>
+
+        {pipelineError && (
+          <div className="rounded-lg bg-red-50 border border-red-200 p-3 mb-4">
+            <p className="text-sm text-red-700">{pipelineError}</p>
+          </div>
+        )}
+        {pipelineNotes.length > 0 && (
+          <ul className="rounded-lg bg-yellow-50 border border-yellow-200 p-3 mb-4">
+            {pipelineNotes.map((note, i) => (
+              <li key={i} className="text-sm text-yellow-800">{note}</li>
+            ))}
+          </ul>
+        )}
 
         {/* Step 0: Describe */}
         {step === 0 && (
@@ -259,12 +272,6 @@ export function NewPatent() {
                   {pipelineRunning ? 'Running Pipeline...' : 'Run Full Pipeline'}
                 </button>
               </div>
-
-              {pipelineError && (
-                <div className="rounded-lg bg-red-50 border border-red-200 p-3">
-                  <p className="text-sm text-red-700">{pipelineError}</p>
-                </div>
-              )}
             </div>
           </div>
         )}
@@ -449,7 +456,7 @@ export function NewPatent() {
                 className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 resize-y"
               />
               {reviewSaved && (
-                <p className="text-xs text-green-600 mt-1">Review notes saved.</p>
+                <p className="text-xs text-green-600 mt-1">Kept in this browser tab only; notes are not saved to the server.</p>
               )}
             </div>
           </div>
@@ -459,35 +466,10 @@ export function NewPatent() {
         {step >= 5 && (
           <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6">
             <h2 className="text-lg font-semibold text-gray-900 mb-4">Export Application</h2>
-            <p className="text-sm text-gray-600 mb-5">
-              Your patent application is ready for export. Download in your preferred format.
+            <p className="text-sm text-gray-600">
+              DOCX and PDF download is not available in the web UI yet, and drafts are not saved.
+              Copy anything you need before leaving this page.
             </p>
-            <div className="flex gap-3 flex-wrap">
-              <button
-                className="px-5 py-2.5 bg-blue-700 text-white text-sm font-medium rounded-lg hover:bg-blue-800 transition-colors"
-                onClick={() => {
-                  if (draft?.project_id) navigate(`/draft/${draft.project_id}`);
-                }}
-              >
-                Download DOCX
-              </button>
-              <button
-                className="px-5 py-2.5 bg-gray-700 text-white text-sm font-medium rounded-lg hover:bg-gray-800 transition-colors"
-                onClick={() => {
-                  if (draft?.project_id) navigate(`/draft/${draft.project_id}`);
-                }}
-              >
-                Download PDF
-              </button>
-              {draft?.project_id && (
-                <button
-                  className="px-5 py-2.5 border border-gray-300 text-gray-700 text-sm font-medium rounded-lg hover:bg-gray-50 transition-colors"
-                  onClick={() => navigate(`/draft/${draft.project_id}`)}
-                >
-                  Open Full Editor
-                </button>
-              )}
-            </div>
           </div>
         )}
       </main>

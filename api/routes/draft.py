@@ -4,7 +4,7 @@ from __future__ import annotations
 import uuid
 
 import structlog
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
 from api.deps import get_drafter, get_user_id
 from api.schemas.requests import DraftRequest
@@ -45,8 +45,14 @@ async def draft(
     application = await drafter.draft(
         invention_description=request.invention_description,
         prior_art_results=None,
-        preferences=request.preferences,
+        preferences={**request.preferences, "filing_format": request.filing_format},
     )
+
+    # Drafters report failure as a placeholder draft carrying ads_data["error"].
+    error = (application.ads_data or {}).get("error")
+    if error is not None:
+        log.error("draft.failed", error=error)
+        raise HTTPException(status_code=502, detail=f"Draft generation failed: {error}")
 
     draft_id = str(application.id)
     sections = _FORMAT_SECTIONS.get(request.filing_format, ["title", "abstract", "specification"])
@@ -57,4 +63,5 @@ async def draft(
         draft_id=draft_id,
         filing_format=request.filing_format,
         sections=sections,
+        application=application.model_dump(mode="json"),
     )

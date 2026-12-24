@@ -4,7 +4,7 @@ from __future__ import annotations
 import uuid
 
 import structlog
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
 from api.deps import get_aggregator, get_user_id
 from api.schemas.requests import SearchRequest
@@ -37,6 +37,13 @@ async def search(
 
     agg_response = await aggregator.search(query)
 
+    if agg_response.errors and not agg_response.results:
+        # An empty list here would read as "no prior art found".
+        log.error("search.failed", errors=agg_response.errors)
+        raise HTTPException(
+            status_code=503, detail="Search failed: " + "; ".join(agg_response.errors)
+        )
+
     results = [r.model_dump(mode="json") for r in agg_response.results]
     log.info("search.complete", total=len(results))
 
@@ -46,4 +53,5 @@ async def search(
         results=results,
         total=len(results),
         strategies_used=request.strategies,
+        errors=agg_response.errors,
     )

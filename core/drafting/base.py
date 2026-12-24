@@ -75,3 +75,16 @@ class Drafter(ABC):
         context = "\n".join(lines)
         log.debug("drafter.prior_art_context.built", length=len(context))
         return context
+
+
+def require_sections(parsed: dict, *names: str) -> None:
+    """Reject a model reply that lacks sections a draft cannot do without.
+
+    A refusal or a free-form answer must not become a successful draft.
+    """
+    missing = [
+        name for name in names
+        if not parsed[name] or parsed[name] == "Untitled Invention"
+    ]
+    if missing:
+        raise ValueError(f"Model reply is missing required sections: {', '.join(missing)}")

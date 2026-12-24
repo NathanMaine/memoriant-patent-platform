@@ -55,7 +55,10 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
         secret = os.environ.get("JWT_SECRET", "")
         try:
-            payload = jwt.decode(token, secret, algorithms=["HS256"])
+            # Audience is checked below: it is optional, but Supabase user tokens set it.
+            payload = jwt.decode(
+                token, secret, algorithms=["HS256"], options={"verify_aud": False}
+            )
         except jwt.ExpiredSignatureError:
             logger.warning("auth.token_expired", path=request.url.path)
             return self._error(request, "Token expired")
@@ -63,7 +66,20 @@ class AuthMiddleware(BaseHTTPMiddleware):
             logger.warning("auth.invalid_token", path=request.url.path)
             return self._error(request, "Invalid token")
 
-        user_id: str = payload.get("sub", "")
+        # Supabase signs its public ``anon`` key and its ``service_role`` key with the
+        # same secret. Neither identifies a user, so a subject is required.
+        user_id = payload.get("sub")
+        audience = payload.get("aud")
+        audiences = audience if isinstance(audience, list) else [audience]
+        if (
+            not isinstance(user_id, str)
+            or not user_id
+            or payload.get("role") in ("anon", "service_role")
+            or (audience is not None and "authenticated" not in audiences)
+        ):
+            logger.warning("auth.not_a_user_token", path=request.url.path)
+            return self._error(request, "Invalid token")
+
         request.state.user_id = user_id
         logger.debug("auth.ok", path=request.url.path, user_id=user_id)
         return await call_next(request)

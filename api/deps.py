@@ -4,8 +4,21 @@ from __future__ import annotations
 import os
 
 import structlog
-from fastapi import Request
+from fastapi import HTTPException, Request
 
+from core.analysis.claims import ClaimsAnalyzer
+from core.analysis.eligibility import EligibilityAnalyzer
+from core.analysis.formalities import FormalitiesAnalyzer
+from core.analysis.novelty import NoveltyAnalyzer
+from core.analysis.obviousness import ObviousnessAnalyzer
+from core.analysis.prior_art import PriorArtAnalyzer
+from core.analysis.specification import SpecificationAnalyzer
+from core.drafting.nonprovisional import NonProvisionalDrafter
+from core.drafting.pct import PCTDrafter
+from core.drafting.provisional import ProvisionalDrafter
+from core.llm.base import LLMProvider
+from core.llm.registry import LLMRegistry
+from core.models.application import DraftApplication
 from core.models.config import (
     EmbeddingConfig,
     LLMProviderConfig,
@@ -48,41 +61,103 @@ def get_config() -> UserConfig:
     return config
 
 
+class _NoopLLM:
+    """Stands in when no language model is configured; every call fails loudly."""
+
+    async def generate(self, *args, **kwargs):
+        raise RuntimeError("No LLM configured: set ANTHROPIC_API_KEY, or LLM_PROVIDER")
+
+
+_LOCAL_PROVIDERS = ("openai_compat", "ollama", "vllm", "lm_studio")
+
+
+def _build_llm() -> LLMProvider:
+    """Build the LLM provider named by the environment.
+
+    Each provider only receives its own credential: the Anthropic key is never sent
+    to an OpenAI-compatible endpoint, and vice versa.
+    """
+    llm = get_config().llm
+    if llm.provider == "claude":
+        key = os.environ.get("ANTHROPIC_API_KEY")
+        if not key:
+            return _NoopLLM()  # type: ignore[return-value]
+        return LLMRegistry.create("claude", api_key=key, model=llm.model)
+    if llm.provider not in _LOCAL_PROVIDERS:
+        raise HTTPException(status_code=503, detail=f"Unknown LLM_PROVIDER: {llm.provider}")
+    kwargs: dict = {}
+    if llm.endpoint:
+        kwargs["base_url"] = llm.endpoint
+    if os.environ.get("OPENAI_API_KEY"):
+        kwargs["api_key"] = os.environ["OPENAI_API_KEY"]
+    if os.environ.get("LLM_MODEL"):
+        kwargs["model"] = llm.model
+    return LLMRegistry.create(llm.provider, **kwargs)
+
+
+class _FormatDrafter(ProvisionalDrafter):
+    """Picks the drafter that matches ``preferences["filing_format"]``."""
+
+    async def draft(
+        self, invention_description, prior_art_results=None, preferences=None
+    ) -> DraftApplication:
+        fmt = (preferences or {}).get("filing_format", "provisional")
+        other = {"nonprovisional": NonProvisionalDrafter, "pct": PCTDrafter}.get(fmt)
+        if other is not None:
+            return await other(self.llm_provider).draft(
+                invention_description, prior_art_results, preferences
+            )
+        return await super().draft(invention_description, prior_art_results, preferences)
+
+
 def get_aggregator():
-    """Build a default SearchAggregator with no providers (no-op in tests; override in prod)."""
+    """Build a SearchAggregator from the providers that have what they need."""
     from core.search.aggregator import SearchAggregator
-    return SearchAggregator(providers=[])
+    from core.search.patentsview import PatentsViewProvider
+    from core.search.serpapi import SerpAPIProvider
+    from core.search.uspto_odp import USPTOODPProvider
+
+    search = get_config().search
+    providers: list = []
+    if search.patentsview_enabled and search.patentsview_api_key:
+        providers.append(PatentsViewProvider(api_key=search.patentsview_api_key))
+    if search.uspto_odp_enabled:  # public endpoint, no key
+        providers.append(USPTOODPProvider())
+    if search.serpapi_key:  # paid, opted into by setting the key
+        providers.append(SerpAPIProvider(api_key=search.serpapi_key))
+    return SearchAggregator(providers=providers)
 
 
 def get_analyzers() -> dict:
-    """Return a dict mapping check name → AnalysisModule (empty by default; override in tests)."""
-    return {}
+    """Return check name → AnalysisModule (empty when no LLM is configured)."""
+    llm = _build_llm()
+    if isinstance(llm, _NoopLLM):
+        return {}
+    modules = [
+        PriorArtAnalyzer(llm),
+        NoveltyAnalyzer(llm),
+        ObviousnessAnalyzer(llm),
+        EligibilityAnalyzer(llm),
+        ClaimsAnalyzer(llm),
+        SpecificationAnalyzer(llm),
+        FormalitiesAnalyzer(llm),
+    ]
+    return {m.module_name: m for m in modules}
 
 
 def get_drafter():
-    """Return a provisional drafter stub (no real LLM; override in tests/prod)."""
-    from core.drafting.provisional import ProvisionalDrafter
-
-    class _NoopLLM:
-        async def generate(self, *args, **kwargs):
-            raise RuntimeError("No LLM configured — inject via dependency_overrides")
-
-    return ProvisionalDrafter(llm_provider=_NoopLLM())  # type: ignore[arg-type]
+    """Return a drafter backed by the configured LLM."""
+    return _FormatDrafter(llm_provider=_build_llm())
 
 
 def get_pipeline():
-    """Return a PatentPipeline instance (no-op config; override in tests/prod)."""
+    """Return a PatentPipeline backed by the configured LLM and search providers."""
     from core.pipeline import PatentPipeline
-    from core.search.aggregator import SearchAggregator
-    from core.drafting.provisional import ProvisionalDrafter
 
-    class _NoopLLM:
-        async def generate(self, *args, **kwargs):
-            raise RuntimeError("No LLM configured — inject via dependency_overrides")
-
+    llm = _build_llm()
     return PatentPipeline(
-        llm_provider=_NoopLLM(),  # type: ignore[arg-type]
-        search_aggregator=SearchAggregator(providers=[]),
-        analysis_modules=[],
-        drafter=ProvisionalDrafter(llm_provider=_NoopLLM()),  # type: ignore[arg-type]
+        llm_provider=llm,
+        search_aggregator=get_aggregator(),
+        analysis_modules=list(get_analyzers().values()),
+        drafter=_FormatDrafter(llm_provider=llm),
     )

@@ -17,7 +17,7 @@ from typing import Any
 import structlog
 from pydantic import BaseModel, Field
 
-from core.analysis.base import AnalysisModule, AnalysisResult, AnalysisStatus
+from core.analysis.base import AnalysisModule, AnalysisResult, AnalysisStatus, skip_reason
 from core.drafting.base import Drafter
 from core.export.docx_export import export_docx
 from core.export.pdf_export import export_pdf
@@ -281,6 +281,9 @@ class PatentPipeline:
         query = SearchQuery(query=invention_description)
         response = await self._search_aggregator.search(query)
         result.search_results = response.results
+        result.warnings.extend(f"Search provider error: {e}" for e in response.errors)
+        if response.errors and not response.results:
+            raise RuntimeError("Prior art search failed: " + "; ".join(response.errors))
 
         if not response.results:
             warning = "No search results found; proceeding without prior art context."
@@ -304,6 +307,11 @@ class PatentPipeline:
 
         for module in self._analysis_modules:
             module_log = log.bind(module=module.module_name)
+            reason = skip_reason(module, result.search_results)
+            if reason:
+                result.warnings.append(f"Check '{module.module_name}' not run: {reason}")
+                module_log.warning("pipeline.analyze.module.skipped", reason=reason)
+                continue
             module_log.info("pipeline.analyze.module.start")
             ar = await module.analyze(
                 invention_description=invention_description,
@@ -362,6 +370,10 @@ class PatentPipeline:
             prior_art_results=result.search_results,
             preferences=preferences,
         )
+        # Drafters report failure as a placeholder draft carrying ads_data["error"].
+        draft_error = (draft.ads_data or {}).get("error")
+        if draft_error is not None:
+            raise RuntimeError(f"Draft generation failed: {draft_error}")
         result.draft_application = draft
         result.current_stage = PipelineStage.DRAFT
         result.stages_completed.append(PipelineStage.DRAFT)
@@ -374,13 +386,66 @@ class PatentPipeline:
         invention_description: str,
         log: Any,
     ) -> PipelineResult:
-        """Run post-draft review (formalities + claims analysis if modules available)."""
-        # Review uses existing analysis modules on the generated draft; if no
-        # modules are configured this stage is a no-op (draft already produced).
+        """Run the checks that could not run before there was a draft.
+
+        Findings here are reported, not gated: the draft already exists.
+        """
+        draft = result.draft_application
+        if draft is None:
+            result.warnings.append("Review checked nothing: no draft application.")
+        else:
+            await self._review_draft(result, invention_description, draft, log)
         log.info("pipeline.review.complete")
         result.current_stage = PipelineStage.REVIEW
         result.stages_completed.append(PipelineStage.REVIEW)
         return result
+
+    async def _review_draft(
+        self,
+        result: PipelineResult,
+        invention_description: str,
+        draft: DraftApplication,
+        log: Any,
+    ) -> None:
+        spec = draft.specification
+        spec_text = "\n\n".join(
+            [spec.background, spec.summary, spec.detailed_description]
+            + [f"{e.title}: {e.description}" for e in spec.embodiments]
+        )
+        conflicts: list[str] = []
+
+        for module in self._analysis_modules:
+            # Only the modules the analyze stage had to skip.
+            before = skip_reason(module, result.search_results)
+            if before is None:
+                continue
+            needs_draft = getattr(module, "requires_draft", False) is True
+            if not needs_draft and skip_reason(
+                module, result.search_results, draft.claims, spec_text
+            ):
+                continue
+            inputs: dict[str, Any] = (
+                {"draft_application": draft}
+                if needs_draft
+                else {"claims": draft.claims, "specification": spec_text}
+            )
+            ar = await module.analyze(
+                invention_description=invention_description,
+                search_results=result.search_results,
+                **inputs,
+            )
+            result.analysis_results.append(ar)
+            skipped = f"Check '{module.module_name}' not run: {before}"
+            if skipped in result.warnings:
+                result.warnings.remove(skipped)
+            log.info("pipeline.review.module.complete", module=ar.module, status=ar.status)
+            if ar.status == AnalysisStatus.CONFLICT:
+                conflicts.append(ar.module)
+
+        if conflicts:
+            result.warnings.append(
+                f"Review found CONFLICT in the drafted application: {conflicts}."
+            )
 
     async def _stage_export(
         self,
@@ -392,15 +457,18 @@ class PatentPipeline:
             raise ValueError("Cannot export: no draft application produced")
 
         docx_bytes = export_docx(result.draft_application)
-        pdf_bytes = export_pdf(result.draft_application)
-
-        result.export_files = {"docx": docx_bytes, "pdf": pdf_bytes}
+        result.export_files = {"docx": docx_bytes}
+        try:
+            result.export_files["pdf"] = export_pdf(result.draft_application)
+        except ImportError as exc:
+            result.warnings.append(f"PDF export skipped: {exc}")
+            log.warning("pipeline.export.pdf_skipped", reason=str(exc))
         result.current_stage = PipelineStage.EXPORT
         result.stages_completed.append(PipelineStage.EXPORT)
         log.info(
             "pipeline.export.complete",
             docx_bytes=len(docx_bytes),
-            pdf_bytes=len(pdf_bytes),
+            pdf_bytes=len(result.export_files.get("pdf", b"")),
         )
         return result
 

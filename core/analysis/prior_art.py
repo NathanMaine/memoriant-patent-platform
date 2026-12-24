@@ -16,6 +16,7 @@ from core.analysis.base import (
     AnalysisResult,
     AnalysisSeverity,
     AnalysisStatus,
+    read_severity,
 )
 
 logger = structlog.get_logger(__name__)
@@ -113,6 +114,7 @@ class PriorArtAnalyzer(AnalysisModule):
     """Compares an invention against a list of prior art search results."""
 
     module_name = "prior_art"
+    requires_search_results = True
 
     def __init__(self, llm_provider: LLMProvider) -> None:
         self.llm_provider = llm_provider
@@ -187,7 +189,7 @@ class PriorArtAnalyzer(AnalysisModule):
             )
             fields = _parse_llm_response(response.content)
 
-            severity_str = fields.get("SEVERITY", "low").lower()
+            severity_str = read_severity(fields)
             severity = _SEVERITY_MAP.get(severity_str, AnalysisSeverity.LOW)
 
             # Derive per-finding status from severity for aggregation

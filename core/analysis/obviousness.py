@@ -16,6 +16,7 @@ from core.analysis.base import (
     AnalysisResult,
     AnalysisSeverity,
     AnalysisStatus,
+    read_severity,
 )
 
 logger = structlog.get_logger(__name__)
@@ -113,6 +114,8 @@ class ObviousnessAnalyzer(AnalysisModule):
     """Evaluates claims for obviousness under 35 USC 103 using Graham factors."""
 
     module_name = "obviousness"
+    requires_claims = True
+    requires_search_results = True
 
     def __init__(self, llm_provider: LLMProvider) -> None:
         self.llm_provider = llm_provider
@@ -195,7 +198,7 @@ class ObviousnessAnalyzer(AnalysisModule):
             )
             fields = _parse_llm_response(response.content)
 
-            severity_str = fields.get("SEVERITY", "low").lower()
+            severity_str = read_severity(fields)
             severity = _SEVERITY_MAP.get(severity_str, AnalysisSeverity.LOW)
             finding_status = _SEVERITY_TO_STATUS.get(severity_str, AnalysisStatus.CLEAR)
 

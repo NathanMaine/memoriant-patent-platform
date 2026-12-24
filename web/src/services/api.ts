@@ -1,7 +1,10 @@
+import { supabase } from './supabase';
+
 const API_BASE = '/api';
 
 async function fetchAPI<T>(path: string, options?: RequestInit): Promise<T> {
-  const token = localStorage.getItem('auth_token');
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),

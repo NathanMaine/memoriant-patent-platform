@@ -1,17 +1,13 @@
 import { useState, useCallback } from 'react';
 import { api } from '../services/api';
+import {
+  searchRequest,
+  toSearchResult,
+  type ApiSearchResult,
+  type SearchResult,
+} from '../services/contract';
 
-export interface SearchResult {
-  patent_number: string;
-  title: string;
-  abstract: string;
-  inventors: string[];
-  filing_date: string;
-  assignee?: string;
-  relevance_score?: number;
-  overlap_features?: string[];
-  severity?: 'clear' | 'caution' | 'conflict';
-}
+export type { SearchResult };
 
 interface SearchQuery {
   description: string;
@@ -30,8 +26,10 @@ export function usePatentSearch() {
     setError(null);
     setSearched(false);
     try {
-      const data = await api.search(query) as { results: SearchResult[] };
-      setResults(data.results ?? []);
+      const data = await api.search(searchRequest(query.description)) as {
+        results: ApiSearchResult[];
+      };
+      setResults((data.results ?? []).map(toSearchResult));
       setSearched(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Search failed');

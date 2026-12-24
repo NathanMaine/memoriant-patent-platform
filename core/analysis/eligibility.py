@@ -19,6 +19,7 @@ from core.analysis.base import (
     AnalysisResult,
     AnalysisSeverity,
     AnalysisStatus,
+    read_severity,
 )
 
 logger = structlog.get_logger(__name__)
@@ -122,6 +123,7 @@ class EligibilityAnalyzer(AnalysisModule):
     """Applies the Alice/Mayo two-step test to assess 35 USC 101 eligibility."""
 
     module_name = "eligibility"
+    requires_claims = True
 
     def __init__(self, llm_provider: LLMProvider) -> None:
         self.llm_provider = llm_provider
@@ -195,7 +197,7 @@ class EligibilityAnalyzer(AnalysisModule):
             )
             fields = _parse_llm_response(response.content)
 
-            severity_str = fields.get("SEVERITY", "low").lower()
+            severity_str = read_severity(fields)
             severity = _SEVERITY_MAP.get(severity_str, AnalysisSeverity.LOW)
             finding_status = _SEVERITY_TO_STATUS.get(severity_str, AnalysisStatus.CLEAR)
 

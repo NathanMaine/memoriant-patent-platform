@@ -48,6 +48,11 @@ class AnalysisModule(ABC):
     """Abstract base class all concrete analysis modules must implement."""
 
     module_name: str
+    # Inputs without which the module compares nothing, so must not be run.
+    requires_claims: bool = False
+    requires_search_results: bool = False
+    requires_specification: bool = False
+    requires_draft: bool = False
 
     @abstractmethod
     async def analyze(
@@ -57,3 +62,32 @@ class AnalysisModule(ABC):
         claims: list[Claim] | None = None,
         specification: str | None = None,
     ) -> AnalysisResult: ...
+
+
+def skip_reason(
+    module: AnalysisModule,
+    search_results: list[SearchResult],
+    claims: list[Claim] | None = None,
+    specification: str | None = None,
+) -> str | None:
+    """Why *module* cannot run with these inputs, or None if it can."""
+    if getattr(module, "requires_draft", False) is True:
+        return "needs a drafted application"
+    if getattr(module, "requires_claims", False) is True and not claims:
+        return "needs drafted claims"
+    if getattr(module, "requires_search_results", False) is True and not search_results:
+        return "no prior art references to compare against"
+    if getattr(module, "requires_specification", False) is True and not specification:
+        return "needs a specification"
+    return None
+
+
+def read_severity(fields: dict[str, str]) -> str:
+    """Read the SEVERITY verdict, tolerating markdown.
+
+    A missing or unknown verdict is ``medium`` (caution): it must never clear.
+    """
+    cleaned = {k.strip("*_# -"): v for k, v in fields.items()}
+    value = cleaned.get("SEVERITY", "").strip("*_`[]. ").lower()
+    return value if value in ("low", "medium", "high") else "medium"
+
