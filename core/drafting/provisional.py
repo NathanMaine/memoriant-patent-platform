@@ -11,7 +11,7 @@ import re
 
 import structlog
 
-from core.drafting.base import Drafter, require_sections
+from core.drafting.base import Drafter, require_sections, plain_headings
 from core.llm.base import LLMCallError, LLMProvider
 from core.models.application import (
     DraftApplication,
@@ -148,6 +148,7 @@ def _extract_claims(text: str) -> list[Claim]:
 
 def _parse_llm_response(content: str) -> dict:
     """Parse the structured LLM response into component parts."""
+    content = plain_headings(content)
     _ALL_HEADERS = [
         "TITLE", "ABSTRACT", "BACKGROUND", "SUMMARY",
         "DETAILED_DESCRIPTION", "EMBODIMENT", "CLAIM",

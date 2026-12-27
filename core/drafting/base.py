@@ -4,6 +4,8 @@ All concrete drafters must subclass Drafter and implement the draft() method.
 """
 from __future__ import annotations
 
+import re
+
 from abc import ABC, abstractmethod
 
 import structlog
@@ -88,3 +90,21 @@ def require_sections(parsed: dict, *names: str) -> None:
     ]
     if missing:
         raise ValueError(f"Model reply is missing required sections: {', '.join(missing)}")
+
+
+_HEADING = r"(TITLE|ABSTRACT|BACKGROUND|SUMMARY|DETAILED[ _]DESCRIPTION|EMBODIMENT[ \t]+\d+|CLAIM[ \t]+\d+(?:[ \t]*\([^)\n]*\))?)"
+# Only lines that start with "#" or "**" count, so ordinary sentences are never touched.
+_MARKDOWN_HEADING = re.compile(
+    rf"^[ \t]*(?:#+[ \t]*(?:\*\*)?|\*\*)[ \t]*{_HEADING}[ \t]*:?[ \t]*(?:\*\*)?[ \t]*:?",
+    re.MULTILINE | re.IGNORECASE,
+)
+
+
+def plain_headings(text: str) -> str:
+    """Turn headings such as ``**DETAILED_DESCRIPTION:**`` into the plain form.
+
+    Small local models often decorate the headings they were asked to copy.
+    """
+    return _MARKDOWN_HEADING.sub(
+        lambda m: re.sub(r"(?i)detailed description", "DETAILED_DESCRIPTION", m[1]) + ":", text
+    )
