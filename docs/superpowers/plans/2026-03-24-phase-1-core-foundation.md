@@ -167,9 +167,9 @@ CLAUDE_EXTENDED_THINKING=true
 CLAUDE_MAX_TOKENS=128000
 
 # === Alternative LLM Providers (optional) ===
-# OLLAMA_BASE_URL=http://10.0.4.93:11434
-# VLLM_BASE_URL=http://10.0.4.93:8000
-# LM_STUDIO_BASE_URL=http://10.0.4.93:1234
+# OLLAMA_BASE_URL=http://localhost:11434
+# VLLM_BASE_URL=http://localhost:8000
+# LM_STUDIO_BASE_URL=http://localhost:1234
 
 # === Search Providers — Free (default on) ===
 PATENTSVIEW_API_KEY=
@@ -533,13 +533,13 @@ def test_ollama_config():
     cfg = UserConfig(
         llm=LLMProviderConfig(
             provider="ollama",
-            endpoint="http://10.0.4.93:11434",
+            endpoint="http://localhost:11434",
             model="llama3.1:70b",
             extended_thinking=False,
         )
     )
     assert cfg.llm.provider == "ollama"
-    assert cfg.llm.endpoint == "http://10.0.4.93:11434"
+    assert cfg.llm.endpoint == "http://localhost:11434"
 
 
 def test_search_config_defaults():
@@ -1029,7 +1029,7 @@ def ollama_provider():
         mock_client = MagicMock()
         mock_cls.return_value = mock_client
         provider = OpenAICompatProvider(
-            base_url="http://10.0.4.93:11434/v1",
+            base_url="http://localhost:11434/v1",
             model="llama3.1",
         )
         provider._client = mock_client

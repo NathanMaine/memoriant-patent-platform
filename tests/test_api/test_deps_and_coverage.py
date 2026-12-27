@@ -24,13 +24,14 @@ class TestGetConfig:
     def test_defaults(self, monkeypatch):
         """get_config() builds UserConfig from default env."""
         # Ensure no stray env vars interfere
-        for key in ("LLM_PROVIDER", "LLM_MODEL", "LLM_ENDPOINT", "PATENTSVIEW_API_KEY", "SERPAPI_KEY"):
+        for key in ("LLM_PROVIDER", "LLM_MODEL", "LLM_ENDPOINT", "LLM_BASE_URL",
+                    "OLLAMA_BASE_URL", "PATENTSVIEW_API_KEY", "SERPAPI_KEY"):
             monkeypatch.delenv(key, raising=False)
 
         from api.deps import get_config
         cfg = get_config()
-        assert cfg.llm.provider == "claude"
-        assert cfg.llm.model == "claude-opus-4-6"
+        assert cfg.llm.provider == "ollama"
+        assert cfg.llm.model == "llama3.1:8b"
         assert cfg.llm.endpoint is None
 
     def test_env_overrides(self, monkeypatch):
@@ -152,7 +153,10 @@ class TestNewDeps:
         agg = get_aggregator()
         assert isinstance(agg, SearchAggregator)
 
-    def test_get_analyzers_returns_empty_dict(self):
+    def test_get_analyzers_returns_empty_dict(self, monkeypatch):
+        # Claude selected without a key is the case with no usable model.
+        monkeypatch.setenv("LLM_PROVIDER", "claude")
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
         from api.deps import get_analyzers
         result = get_analyzers()
         assert isinstance(result, dict)

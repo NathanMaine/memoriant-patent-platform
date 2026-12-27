@@ -56,8 +56,8 @@ Describe Invention  ──>  Prior Art Search  ──>  Analysis  ──>  Draft
 - 12-month provisional deadline tracking
 
 **Model-Agnostic AI**
-- Claude API (default, optimized for Opus 4.6 with extended thinking)
-- Ollama, vLLM, LM Studio — any OpenAI-compatible endpoint
+- Your own local AI server by default: Ollama, vLLM, LM Studio, or any OpenAI-compatible endpoint
+- Claude API as an opt-in cloud provider
 - Free by default, paid search sources opt-in
 
 ---
@@ -111,7 +111,7 @@ Describe Invention  ──>  Prior Art Search  ──>  Analysis  ──>  Draft
 git clone https://github.com/NathanMaine/memoriant-patent-platform.git
 cd memoriant-patent-platform
 cp .env.example .env
-# Edit .env with your API keys
+# Edit .env: passwords, search keys, and your AI server (see "Use your own local AI")
 docker compose up
 ```
 
@@ -135,11 +135,19 @@ pip install memoriant-patent-core
 ```
 
 ```python
-from memoriant_patent_core import Pipeline, Config
+import asyncio
 
-config = Config(llm_provider="claude", anthropic_api_key="sk-...")
-pipeline = Pipeline(config)
-result = pipeline.run("A system for adaptive wireless power transfer...")
+from memoriant_patent_core import OpenAICompatProvider, ProvisionalDrafter
+
+
+async def main():
+    # Ollama on this machine; see "Use your own local AI" below
+    provider = OpenAICompatProvider(base_url="http://localhost:11434/v1", model="llama3.1:8b")
+    draft = await ProvisionalDrafter(provider).draft("A system for adaptive wireless power transfer.", [])
+    print(draft.title)
+
+
+asyncio.run(main())
 ```
 
 ---
@@ -149,7 +157,7 @@ result = pipeline.run("A system for adaptive wireless power transfer...")
 | Component | Technology |
 |-----------|-----------|
 | **Core Library** | Python 3.11+, Pydantic v2 |
-| **LLM Providers** | Anthropic SDK (Claude), OpenAI-compat (Ollama/vLLM/LM Studio) |
+| **LLM Providers** | OpenAI-compat (Ollama/vLLM/LM Studio), Anthropic SDK (Claude, opt-in) |
 | **Web API** | FastAPI, structlog, python-docx, weasyprint |
 | **Frontend** | React 18, Vite, TypeScript, Supabase JS |
 | **Database** | PostgreSQL 15 + pgvector (via Supabase) |
@@ -161,25 +169,58 @@ result = pipeline.run("A system for adaptive wireless power transfer...")
 
 ---
 
-## Configuration
+## Use your own local AI
+
+The API and core library use an AI server that you run. No key is needed.
 
 ```bash
-# .env.example
+# .env
+LLM_PROVIDER=ollama
+LLM_MODEL=llama3.1:8b
+LLM_BASE_URL=http://localhost:11434/v1
+```
 
-# LLM Provider (Claude is default)
+| Server | `LLM_PROVIDER` | `LLM_BASE_URL` | `LLM_MODEL` |
+|---|---|---|---|
+| Ollama (default) | `ollama` | `http://localhost:11434/v1` | a name from `ollama list` |
+| LM Studio | `lm_studio` | `http://localhost:1234/v1` | the model id LM Studio shows |
+| vLLM | `vllm` | `http://localhost:8000/v1` | the model you served |
+
+- **Another machine on your network:** use `http://<ai-server-ip>:11434/v1`.
+  Ollama needs `OLLAMA_HOST=0.0.0.0` on that machine; LM Studio and vLLM must
+  also be set to listen on the network. These servers have no authentication by
+  default, so use trusted networks only.
+- **Docker Compose:** `localhost` inside the container is the container itself.
+  Leave `LLM_BASE_URL` unset to reach Ollama on the Docker host, or set it to
+  `http://<ai-server-ip>:11434/v1`. On Linux, Ollama on the host also needs
+  `OLLAMA_HOST=0.0.0.0` to be reachable from a container.
+- **No CORS setting is needed:** the model is called by the API server, not by
+  the browser.
+- **Long prompts:** Ollama cuts off input that exceeds its context window
+  without an error. Raise it on the server with `OLLAMA_CONTEXT_LENGTH`.
+- Small models follow the requested output format less reliably, so check the
+  status of every result.
+- Prior art search calls public patent APIs over the internet with your query
+  text, whichever model you use.
+
+### Claude (optional, cloud)
+
+```bash
 LLM_PROVIDER=claude
 ANTHROPIC_API_KEY=
 CLAUDE_MODEL=claude-opus-4-6
-CLAUDE_EXTENDED_THINKING=true
+```
 
-# Alternative LLM Providers (optional)
-# OLLAMA_BASE_URL=http://localhost:11434
-# VLLM_BASE_URL=http://localhost:8000
+Your text is sent to Anthropic. A key in the environment on its own does not
+switch providers.
 
-# Search Providers — Free (default on)
+## Search providers
+
+```bash
+# Free (default on)
 PATENTSVIEW_API_KEY=
 
-# Search Providers — Paid (opt-in)
+# Paid (opt-in)
 # SERPAPI_KEY=
 ```
 

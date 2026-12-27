@@ -109,7 +109,7 @@ async def test_f2_get_config_does_not_return_secrets(monkeypatch):
         monkeypatch.setenv(key, value)
     resp = await _call("GET", "/config")
     assert resp.status_code == 200
-    assert resp.json()["llm"]["provider"] == "claude"
+    assert resp.json()["llm"]["provider"] == "ollama"
     for value in secrets.values():
         assert value not in resp.text
 
@@ -117,6 +117,7 @@ async def test_f2_get_config_does_not_return_secrets(monkeypatch):
 # -- F3: the deployed API is wired to real components ------------------------
 
 def test_f3_dependencies_are_built_from_environment(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "claude")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fake")
     monkeypatch.setenv("PATENTSVIEW_API_KEY", "fake")
     assert {p.provider_name for p in deps.get_aggregator()._providers} == {

@@ -23,9 +23,9 @@ The directory is created automatically on first run. Sensitive values (API keys)
 
 ## LLM Provider Options
 
-### Claude (Anthropic) — Default, Recommended
+### Claude (Anthropic), optional cloud provider
 
-Best quality for claim drafting, § 101 analysis, and nuanced patent language. Requires an Anthropic API key.
+Strong at claim drafting, § 101 analysis, and nuanced patent language. Requires an Anthropic API key, and your invention text is sent to Anthropic. Use only if you choose it.
 
 ```yaml
 llm:
@@ -47,7 +47,7 @@ export ANTHROPIC_API_KEY="sk-ant-your-key-here"
 
 ---
 
-### Ollama — Recommended for Air-Gapped / Local Deployment
+### Ollama, the default (local and air-gapped)
 
 Zero-cloud, runs fully on local hardware. Best for compliance-sensitive environments where data cannot leave the premises.
 
@@ -55,7 +55,7 @@ Zero-cloud, runs fully on local hardware. Best for compliance-sensitive environm
 llm:
   provider: ollama
   base_url: http://localhost:11434  # Local Ollama instance
-  # base_url: http://10.0.4.93:11434  # Remote Ollama (e.g., DGX Spark)
+  # base_url: http://<ai-server-ip>:11434  # Ollama on another machine
   model: qwen2.5:72b               # Recommended for patent quality
   # model: llama3.1:70b            # Alternative
   temperature: 0.3
@@ -84,7 +84,7 @@ Fastest option for GPU servers. Suitable for batch processing multiple patent ap
 ```yaml
 llm:
   provider: vllm
-  base_url: http://10.0.4.93:8000   # vLLM server address
+  base_url: http://localhost:8000   # or http://<ai-server-ip>:8000
   model: Qwen/Qwen2.5-72B-Instruct  # HuggingFace model ID
   max_tokens: 8192
   temperature: 0.3
@@ -109,7 +109,7 @@ Easy GUI-based model management with an OpenAI-compatible API. No command line r
 llm:
   provider: lm_studio
   base_url: http://localhost:1234   # LM Studio local server
-  # base_url: http://10.0.4.93:1234  # Remote LM Studio instance
+  # base_url: http://<ai-server-ip>:1234  # LM Studio on another machine
   model: auto                       # Uses currently loaded model in LM Studio
   temperature: 0.3
 ```
@@ -271,12 +271,13 @@ api:
   api_key: ""
 
 llm:
-  provider: claude                 # claude | ollama | vllm | lm_studio
-  model: claude-opus-4-6
-  api_key: ""                      # Use ANTHROPIC_API_KEY env var
+  provider: ollama                 # ollama | vllm | lm_studio | claude (cloud)
+  base_url: http://localhost:11434
+  model: llama3.1:8b
+  api_key: ""                      # Only for claude: use ANTHROPIC_API_KEY env var
   temperature: 0.3
   max_tokens: 16000
-  extended_thinking: true
+  extended_thinking: false
 
 search:
   providers:
@@ -347,9 +348,9 @@ curl http://localhost:11434/api/tags
 ## Usage
 
 To configure the platform, specify:
-1. **LLM provider** — which AI backend to use (default: Claude with Opus 4.6 + extended thinking)
+1. **LLM provider**: which AI backend to use (default: Ollama on your own machine or network)
 2. **Mode** — API-connected (full features) or standalone (no backend required)
-3. **API keys** — for Claude or paid search providers (use env vars; never paste full keys here)
+3. **API keys**: for Claude or paid search providers (use env vars; never paste full keys here)
 4. **Search preferences** — which providers to enable
 
 The skill will generate or update `~/.memoriant-patent/config.yaml`, set correct file permissions, and verify connectivity to each configured provider.

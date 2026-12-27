@@ -35,21 +35,60 @@ def get_user_id(request: Request) -> str:
     return request.state.user_id
 
 
+_LOCAL_PROVIDERS = ("openai_compat", "ollama", "vllm", "lm_studio")
+_SERVER_URL_VARIABLES = {
+    "ollama": "OLLAMA_BASE_URL",
+    "vllm": "VLLM_BASE_URL",
+    "lm_studio": "LM_STUDIO_BASE_URL",
+}
+
+
+def _local_endpoint(provider: str) -> str | None:
+    """Address of the local server, or None for the provider's localhost default."""
+    url = os.environ.get("LLM_ENDPOINT") or os.environ.get("LLM_BASE_URL")
+    if url:
+        return url
+    # The per-server names are written without /v1.
+    url = os.environ.get(_SERVER_URL_VARIABLES.get(provider, ""), "").rstrip("/")
+    if not url:
+        return None
+    return url if url.endswith("/v1") else f"{url}/v1"
+
+
 def get_config() -> UserConfig:
-    """Build a UserConfig from environment variables."""
-    llm = LLMProviderConfig(
-        provider=os.environ.get("LLM_PROVIDER", "claude"),
-        model=os.environ.get("LLM_MODEL", "claude-opus-4-6"),
-        endpoint=os.environ.get("LLM_ENDPOINT"),
-        api_key=os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("OPENAI_API_KEY"),
-    )
+    """Build a UserConfig from environment variables.
+
+    The default is a local Ollama server. Claude is used only when
+    LLM_PROVIDER=claude.
+    """
+    provider = os.environ.get("LLM_PROVIDER") or "ollama"
+    model = os.environ.get("LLM_MODEL")
+    if provider == "claude":
+        if not (model or "").startswith("claude"):
+            model = None  # a local model name left in LLM_MODEL
+        llm = LLMProviderConfig(
+            provider=provider,
+            model=os.environ.get("CLAUDE_MODEL") or model or "claude-opus-4-6",
+            api_key=os.environ.get("ANTHROPIC_API_KEY"),
+        )
+    else:
+        llm = LLMProviderConfig(
+            provider=provider,
+            model=model or "llama3.1:8b",
+            endpoint=_local_endpoint(provider),
+            api_key=os.environ.get("LLM_API_KEY") or os.environ.get("OPENAI_API_KEY"),
+        )
     search = SearchProviderConfig(
         patentsview_api_key=os.environ.get("PATENTSVIEW_API_KEY"),
         serpapi_key=os.environ.get("SERPAPI_KEY"),
     )
+    embedding_provider = os.environ.get("EMBEDDING_PROVIDER") or "ollama"
+    cloud = embedding_provider == "openai"
     embedding = EmbeddingConfig(
-        provider=os.environ.get("EMBEDDING_PROVIDER", "openai"),
-        model=os.environ.get("EMBEDDING_MODEL", "text-embedding-3-small"),
+        provider=embedding_provider,
+        model=os.environ.get("EMBEDDING_MODEL")
+        or ("text-embedding-3-small" if cloud else "nomic-embed-text"),
+        dimensions=1536 if cloud else 768,
     )
     storage = StorageConfig(
         supabase_url=os.environ.get("SUPABASE_URL"),
@@ -65,17 +104,18 @@ class _NoopLLM:
     """Stands in when no language model is configured; every call fails loudly."""
 
     async def generate(self, *args, **kwargs):
-        raise RuntimeError("No LLM configured: set ANTHROPIC_API_KEY, or LLM_PROVIDER")
-
-
-_LOCAL_PROVIDERS = ("openai_compat", "ollama", "vllm", "lm_studio")
+        raise RuntimeError(
+            "LLM_PROVIDER=claude needs ANTHROPIC_API_KEY. "
+            "Unset LLM_PROVIDER to use your local server (LLM_BASE_URL)."
+        )
 
 
 def _build_llm() -> LLMProvider:
     """Build the LLM provider named by the environment.
 
     Each provider only receives its own credential: the Anthropic key is never sent
-    to an OpenAI-compatible endpoint, and vice versa.
+    to an OpenAI-compatible endpoint, and vice versa. OPENAI_API_KEY is only used by
+    the generic ``openai_compat`` provider, never by the local server names.
     """
     llm = get_config().llm
     if llm.provider == "claude":
@@ -85,13 +125,14 @@ def _build_llm() -> LLMProvider:
         return LLMRegistry.create("claude", api_key=key, model=llm.model)
     if llm.provider not in _LOCAL_PROVIDERS:
         raise HTTPException(status_code=503, detail=f"Unknown LLM_PROVIDER: {llm.provider}")
-    kwargs: dict = {}
+    kwargs: dict = {"model": llm.model}
     if llm.endpoint:
         kwargs["base_url"] = llm.endpoint
-    if os.environ.get("OPENAI_API_KEY"):
-        kwargs["api_key"] = os.environ["OPENAI_API_KEY"]
-    if os.environ.get("LLM_MODEL"):
-        kwargs["model"] = llm.model
+    key = os.environ.get("LLM_API_KEY")
+    if not key and llm.provider == "openai_compat":
+        key = os.environ.get("OPENAI_API_KEY")
+    if key:
+        kwargs["api_key"] = key
     return LLMRegistry.create(llm.provider, **kwargs)
 
 

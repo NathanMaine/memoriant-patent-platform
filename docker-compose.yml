@@ -4,6 +4,11 @@ services:
     ports:
       - "8080:8080"
     env_file: .env
+    environment:
+      # Inside the container "localhost" is the container, so default to the Docker host.
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:11434/v1}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       qdrant:
         condition: service_healthy

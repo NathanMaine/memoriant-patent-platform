@@ -66,7 +66,7 @@ async def test_get_config_returns_llm_defaults(monkeypatch):
             )
         data = resp.json()
         assert "llm" in data
-        assert data["llm"]["provider"] == "claude"
+        assert data["llm"]["provider"] == "ollama"
     finally:
         app.dependency_overrides.pop(deps.get_config, None)
 

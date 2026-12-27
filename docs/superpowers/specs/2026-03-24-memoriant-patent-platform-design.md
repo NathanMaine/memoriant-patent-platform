@@ -506,9 +506,9 @@ CLAUDE_EXTENDED_THINKING=true
 CLAUDE_MAX_TOKENS=128000
 
 # === Alternative LLM Providers (optional) ===
-# OLLAMA_BASE_URL=http://10.0.4.93:11434
-# VLLM_BASE_URL=http://10.0.4.93:8000
-# LM_STUDIO_BASE_URL=http://10.0.4.93:1234
+# OLLAMA_BASE_URL=http://localhost:11434
+# VLLM_BASE_URL=http://localhost:8000
+# LM_STUDIO_BASE_URL=http://localhost:1234
 
 # === Search Providers — Free (default on) ===
 PATENTSVIEW_API_KEY=

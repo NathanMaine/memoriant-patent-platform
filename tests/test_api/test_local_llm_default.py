@@ -1,0 +1,81 @@
+"""The API uses a local server unless a cloud provider is selected."""
+
+import pytest
+
+from api import deps
+
+VARIABLES = (
+    "LLM_PROVIDER", "LLM_MODEL", "LLM_ENDPOINT", "LLM_BASE_URL", "LLM_API_KEY", "CLAUDE_MODEL",
+    "OLLAMA_BASE_URL", "VLLM_BASE_URL", "LM_STUDIO_BASE_URL", "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY", "EMBEDDING_PROVIDER", "EMBEDDING_MODEL",
+)
+
+
+@pytest.fixture(autouse=True)
+def clean_env(monkeypatch):
+    for name in VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+
+
+def llm():
+    return deps.get_drafter().llm_provider
+
+
+def test_cloud_keys_do_not_select_a_cloud_provider(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-SECRET")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-SECRET")
+    provider = llm()
+    assert provider.provider_name == "openai_compat"
+    assert str(provider._client.base_url) == "http://localhost:11434/v1/"
+    assert provider._client.api_key == "not-needed"
+    assert provider.model == "llama3.1:8b"
+
+
+def test_analysis_is_available_without_any_key():
+    assert {"novelty", "prior_art"} <= set(deps.get_analyzers())
+
+
+def test_llm_base_url_and_model_are_used(monkeypatch):
+    monkeypatch.setenv("LLM_BASE_URL", "http://localhost:1234/v1")
+    monkeypatch.setenv("LLM_MODEL", "my-model")
+    monkeypatch.setenv("LLM_API_KEY", "my-key")
+    provider = llm()
+    assert str(provider._client.base_url) == "http://localhost:1234/v1/"
+    assert (provider.model, provider._client.api_key) == ("my-model", "my-key")
+
+
+@pytest.mark.parametrize("name,variable", [
+    ("ollama", "OLLAMA_BASE_URL"), ("vllm", "VLLM_BASE_URL"), ("lm_studio", "LM_STUDIO_BASE_URL")])
+def test_documented_per_server_variables_work(monkeypatch, name, variable):
+    monkeypatch.setenv("LLM_PROVIDER", name)
+    monkeypatch.setenv(variable, "http://localhost:9999")
+    assert str(llm()._client.base_url) == "http://localhost:9999/v1/"
+
+
+def test_generic_compatible_provider_still_takes_openai_key(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai_compat")
+    monkeypatch.setenv("OPENAI_API_KEY", "compat-key")
+    assert llm()._client.api_key == "compat-key"
+
+
+def test_claude_is_opt_in_and_ignores_the_local_model_name(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "claude")
+    monkeypatch.setenv("LLM_MODEL", "llama3.1:8b")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake")
+    provider = llm()
+    assert (provider.provider_name, provider.model) == ("claude", "claude-opus-4-6")
+
+
+async def test_claude_without_a_key_says_what_to_do(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "claude")
+    with pytest.raises(RuntimeError, match="ANTHROPIC_API_KEY"):
+        await llm().generate("x")
+
+
+def test_embedding_defaults_are_local(monkeypatch):
+    embedding = deps.get_config().embedding
+    assert (embedding.provider, embedding.model, embedding.dimensions) == (
+        "ollama", "nomic-embed-text", 768)
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "openai")
+    embedding = deps.get_config().embedding
+    assert (embedding.model, embedding.dimensions) == ("text-embedding-3-small", 1536)
