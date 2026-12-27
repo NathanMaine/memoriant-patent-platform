@@ -81,7 +81,8 @@ def test_container_default_never_overrides_a_configured_server(monkeypatch):
 def test_compose_sets_only_the_fallback_address():
     compose = (Path(__file__).parents[2] / "docker-compose.yml").read_text()
     assert "LLM_DEFAULT_BASE_URL: http://host.docker.internal:11434/v1" in compose
-    assert "LLM_BASE_URL:" not in compose
+    # Passes a shell export through, and is empty (ignored) otherwise.
+    assert "LLM_BASE_URL: ${LLM_BASE_URL:-}\n" in compose
 
 
 def test_claude_is_opt_in_and_ignores_the_local_model_name(monkeypatch):
@@ -105,3 +106,11 @@ def test_embedding_defaults_are_local(monkeypatch):
     monkeypatch.setenv("EMBEDDING_PROVIDER", "openai")
     embedding = deps.get_config().embedding
     assert (embedding.model, embedding.dimensions) == ("text-embedding-3-small", 1536)
+
+
+async def test_config_does_not_return_a_password_from_the_server_address(monkeypatch):
+    monkeypatch.setenv("LLM_BASE_URL", "http://someone:hunter2@localhost:11434/v1")
+    from api.routes.config import get_user_config
+
+    config = await get_user_config(user_id="u", config=deps.get_config())
+    assert config.llm.endpoint == "http://localhost:11434/v1"

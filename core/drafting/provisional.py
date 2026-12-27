@@ -12,7 +12,7 @@ import re
 import structlog
 
 from core.drafting.base import Drafter, require_sections
-from core.llm.base import LLMProvider
+from core.llm.base import LLMCallError, LLMProvider
 from core.models.application import (
     DraftApplication,
     Embodiment,
@@ -266,6 +266,8 @@ class ProvisionalDrafter(Drafter):
             )
             return draft
 
+        except LLMCallError:
+            raise
         except Exception as exc:  # noqa: BLE001
             log.error("provisional.draft.error", error=str(exc))
 

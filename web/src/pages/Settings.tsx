@@ -254,7 +254,7 @@ export function Settings() {
             <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6">
               <h2 className="text-base font-semibold text-gray-900 mb-1">API Keys</h2>
               <p className="text-xs text-gray-400 mb-4">
-                Keys are stored securely. After saving, only the last 4 characters are displayed.
+                The server does not store keys yet: set them in its .env file.
               </p>
 
               <div className="space-y-4">
@@ -264,9 +264,6 @@ export function Settings() {
                     <div key={field.key}>
                       <label className="block text-sm font-medium text-gray-700 mb-1">
                         {field.label}
-                        {state.saved && (
-                          <span className="ml-2 text-xs text-green-600 font-normal">Saved</span>
-                        )}
                       </label>
                       <input
                         type={state.masked ? 'password' : 'text'}

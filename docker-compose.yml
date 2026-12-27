@@ -5,7 +5,9 @@ services:
       - "8080:8080"
     env_file: .env
     environment:
-      # Inside the container "localhost" is the container. Used only when .env names no server.
+      # Inside the container "localhost" is the container. The default below is used only when
+      # neither .env nor your shell names a server.
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_DEFAULT_BASE_URL: http://host.docker.internal:11434/v1
     extra_hosts:
       - "host.docker.internal:host-gateway"

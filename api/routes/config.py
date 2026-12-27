@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends
 from api.deps import get_config, get_user_id
 from api.schemas.requests import ConfigUpdateRequest
 from api.schemas.responses import ConfigUpdateResponse
+from core.llm.openai_compat import without_password
 from core.models.config import UserConfig
 
 logger = structlog.get_logger(__name__)
@@ -23,7 +24,9 @@ async def get_user_config(
     logger.info("config.get", user_id=user_id)
     return config.model_copy(
         update={
-            "llm": config.llm.model_copy(update={"api_key": None}),
+            "llm": config.llm.model_copy(
+                update={"api_key": None, "endpoint": without_password(config.llm.endpoint)}
+            ),
             "search": config.search.model_copy(
                 update={"patentsview_api_key": None, "serpapi_key": None}
             ),
