@@ -21,7 +21,7 @@ from core.analysis.base import AnalysisModule, AnalysisResult, AnalysisStatus, s
 from core.drafting.base import Drafter
 from core.export.docx_export import export_docx
 from core.export.pdf_export import export_pdf
-from core.llm.base import LLMProvider
+from core.llm.base import LLMCallError, LLMProvider
 from core.models.application import DraftApplication, FilingFormat
 from core.models.patent import SearchResult
 from core.search.aggregator import SearchAggregator
@@ -429,13 +429,21 @@ class PatentPipeline:
                 if needs_draft
                 else {"claims": draft.claims, "specification": spec_text}
             )
-            ar = await module.analyze(
-                invention_description=invention_description,
-                search_results=result.search_results,
-                **inputs,
-            )
-            result.analysis_results.append(ar)
             skipped = f"Check '{module.module_name}' not run: {before}"
+            try:
+                ar = await module.analyze(
+                    invention_description=invention_description,
+                    search_results=result.search_results,
+                    **inputs,
+                )
+            except LLMCallError as exc:
+                # The draft exists; report the gap instead of discarding it.
+                if skipped in result.warnings:
+                    result.warnings.remove(skipped)
+                result.warnings.append(f"Check '{module.module_name}' not run: {exc}")
+                log.warning("pipeline.review.module.failed", module=module.module_name, error=str(exc))
+                continue
+            result.analysis_results.append(ar)
             if skipped in result.warnings:
                 result.warnings.remove(skipped)
             log.info("pipeline.review.module.complete", module=ar.module, status=ar.status)

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import structlog
 
-from core.llm.base import LLMProvider
+from core.llm.base import LLMCallError, LLMProvider
 from core.models.patent import Claim, SearchResult
 from core.analysis.base import (
     AnalysisFinding,
@@ -216,6 +216,8 @@ class ObviousnessAnalyzer(AnalysisModule):
                 statute="35 USC 103",
             )
 
+        except LLMCallError:
+            raise
         except Exception as exc:  # noqa: BLE001
             log.error("obviousness.compare.error", error=str(exc))
             return AnalysisFinding(

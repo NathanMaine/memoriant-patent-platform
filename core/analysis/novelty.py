@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import structlog
 
-from core.llm.base import LLMProvider
+from core.llm.base import LLMCallError, LLMProvider
 from core.models.patent import Claim, SearchResult
 from core.analysis.base import (
     AnalysisFinding,
@@ -207,6 +207,8 @@ class NoveltyAnalyzer(AnalysisModule):
                 statute="35 USC 102",
             )
 
+        except LLMCallError:
+            raise
         except Exception as exc:  # noqa: BLE001
             log.error("novelty.compare.error", error=str(exc))
             return AnalysisFinding(

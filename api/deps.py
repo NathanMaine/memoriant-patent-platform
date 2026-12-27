@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from urllib.parse import urlsplit
 
 import structlog
 from fastapi import HTTPException, Request
@@ -50,9 +51,10 @@ def _local_endpoint(provider: str) -> str | None:
         return url
     # The per-server names are written without /v1.
     url = os.environ.get(_SERVER_URL_VARIABLES.get(provider, ""), "").rstrip("/")
-    if not url:
-        return None
-    return url if url.endswith("/v1") else f"{url}/v1"
+    if url:
+        return url if url.endswith("/v1") else f"{url}/v1"
+    # Set by Docker Compose, where the localhost default cannot work.
+    return os.environ.get("LLM_DEFAULT_BASE_URL") or None
 
 
 def get_config() -> UserConfig:
@@ -114,8 +116,8 @@ def _build_llm() -> LLMProvider:
     """Build the LLM provider named by the environment.
 
     Each provider only receives its own credential: the Anthropic key is never sent
-    to an OpenAI-compatible endpoint, and vice versa. OPENAI_API_KEY is only used by
-    the generic ``openai_compat`` provider, never by the local server names.
+    to an OpenAI-compatible endpoint, and vice versa. OPENAI_API_KEY is only sent to
+    api.openai.com; a local server that wants a key gets LLM_API_KEY.
     """
     llm = get_config().llm
     if llm.provider == "claude":
@@ -129,7 +131,7 @@ def _build_llm() -> LLMProvider:
     if llm.endpoint:
         kwargs["base_url"] = llm.endpoint
     key = os.environ.get("LLM_API_KEY")
-    if not key and llm.provider == "openai_compat":
+    if not key and llm.endpoint and urlsplit(llm.endpoint).hostname == "api.openai.com":
         key = os.environ.get("OPENAI_API_KEY")
     if key:
         kwargs["api_key"] = key

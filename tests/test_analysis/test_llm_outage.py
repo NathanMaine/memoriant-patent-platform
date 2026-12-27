@@ -1,0 +1,157 @@
+"""A model that cannot be called must never be reported as a finding about the invention."""
+
+import json
+import socket
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from core.analysis.claims import ClaimsAnalyzer
+from core.analysis.eligibility import EligibilityAnalyzer
+from core.analysis.novelty import NoveltyAnalyzer
+from core.analysis.obviousness import ObviousnessAnalyzer
+from core.analysis.prior_art import PriorArtAnalyzer
+from core.analysis.quality_score import PatentQualityScorer
+from core.analysis.specification import SpecificationAnalyzer
+from core.llm.openai_compat import OpenAICompatProvider
+from core.models.application import DraftApplication, FilingFormat, Specification
+from core.models.patent import Claim, SearchResult, SearchStrategy
+
+CLAIMS = [Claim(number=1, type="independent", text="A method comprising: step A; step B.")]
+REFERENCES = [SearchResult(patent_id="US1", title="Reference", abstract="A method.",
+                           provider="client", strategy=SearchStrategy.KEYWORD)]
+ANALYZERS = [ClaimsAnalyzer, EligibilityAnalyzer, NoveltyAnalyzer, ObviousnessAnalyzer,
+             PriorArtAnalyzer, SpecificationAnalyzer]
+
+
+def _unreachable():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    provider = OpenAICompatProvider(base_url=f"http://127.0.0.1:{port}/v1")
+    provider._client.max_retries = 0
+    return provider
+
+
+@pytest.mark.parametrize("analyzer", ANALYZERS, ids=lambda cls: cls.__name__)
+async def test_outage_is_raised_not_scored(analyzer):
+    with pytest.raises(RuntimeError, match="LLM_BASE_URL"):
+        await analyzer(_unreachable()).analyze(
+            "A widget.", REFERENCES, claims=CLAIMS, specification="A spec.")
+
+
+async def test_outage_is_not_a_quality_score():
+    draft = DraftApplication(
+        filing_format=FilingFormat.PROVISIONAL, title="T", abstract="A.",
+        specification=Specification(background="B", summary="S", detailed_description="D"),
+        claims=CLAIMS)
+    with pytest.raises(RuntimeError, match="LLM_BASE_URL"):
+        await PatentQualityScorer(_unreachable()).score_draft(draft)
+
+
+async def test_empty_reply_is_an_error_not_an_answer():
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            body = json.dumps({
+                "id": "x", "object": "chat.completion", "created": 0, "model": "m",
+                "choices": [{"index": 0, "finish_reason": "length",
+                             "message": {"role": "assistant", "content": ""}}],
+            }).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        provider = OpenAICompatProvider(base_url=f"http://127.0.0.1:{server.server_port}/v1")
+        with pytest.raises(RuntimeError, match="empty"):
+            await provider.generate("hello")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+async def test_claude_api_errors_are_raised_not_scored():
+    import anthropic
+    import httpx
+
+    from core.llm.claude import ClaudeProvider
+
+    provider = ClaudeProvider(api_key="fake")
+
+    async def fail(**kwargs):
+        raise anthropic.APIConnectionError(request=httpx.Request("POST", "http://localhost"))
+
+    provider._client.messages.create = fail
+    with pytest.raises(RuntimeError, match="Claude"):
+        await NoveltyAnalyzer(provider).analyze("A widget.", REFERENCES, claims=CLAIMS)
+
+
+def _pipeline(analyzer):
+    from unittest.mock import AsyncMock, MagicMock
+
+    from core.pipeline import PatentPipeline
+    from core.search.aggregator import AggregatedSearchResponse
+
+    aggregator = MagicMock()
+    aggregator.search = AsyncMock(return_value=AggregatedSearchResponse(
+        results=REFERENCES, total_hits=1, provider_responses=[], duration_ms=1, errors=[]))
+    drafter = MagicMock()
+    drafter.draft = AsyncMock(return_value=DraftApplication(
+        filing_format=FilingFormat.PROVISIONAL, title="T", abstract="A.",
+        specification=Specification(background="B", summary="S", detailed_description="D"),
+        claims=CLAIMS))
+    return PatentPipeline(llm_provider=MagicMock(), search_aggregator=aggregator,
+                          analysis_modules=[analyzer], drafter=drafter)
+
+
+async def test_pipeline_reports_outage_as_an_error_not_a_blocked_gate():
+    result = await _pipeline(PriorArtAnalyzer(_unreachable())).run("A widget.")
+    assert "LLM_BASE_URL" in (result.error or "")
+    assert not result.gate_blocked
+
+
+async def test_pipeline_keeps_the_draft_when_the_review_cannot_call_the_model(monkeypatch):
+    monkeypatch.setattr("core.pipeline.export_docx", lambda draft: b"docx")
+    monkeypatch.setattr("core.pipeline.export_pdf", lambda draft: b"pdf")
+    result = await _pipeline(NoveltyAnalyzer(_unreachable())).run("A widget.")
+    assert result.error is None
+    assert result.export_files["docx"] == b"docx"
+    assert any("LLM_BASE_URL" in warning for warning in result.warnings)
+    assert not any("CONFLICT" in warning for warning in result.warnings)
+
+
+async def test_analyze_route_answers_502_when_the_server_is_unreachable(monkeypatch):
+    import jwt
+    from httpx import ASGITransport, AsyncClient
+
+    from api import deps
+    from api.main import app
+    from api.middleware.rate_limit import RateLimitMiddleware
+
+    secret = "test-secret-key-32bytes-padded!!"
+    monkeypatch.setenv("JWT_SECRET", secret)
+    RateLimitMiddleware.clear_state()
+    app.dependency_overrides[deps.get_analyzers] = lambda: {"novelty": NoveltyAnalyzer(_unreachable())}
+    try:
+        token = jwt.encode({"sub": "user-1", "exp": 4102444800}, secret, algorithm="HS256")
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(
+                "/analyze", headers={"Authorization": f"Bearer {token}"},
+                json={"project_id": "p", "invention_description": "A widget.", "checks": ["novelty"],
+                      "claims": [claim.model_dump(mode="json") for claim in CLAIMS],
+                      "references": [{"patent_id": "US1", "title": "Reference"}]})
+    finally:
+        app.dependency_overrides.pop(deps.get_analyzers, None)
+        RateLimitMiddleware.clear_state()
+    assert response.status_code == 502, response.text
+    assert response.json()["code"] == "LLM_UNAVAILABLE"
+    assert "LLM_BASE_URL" in response.json()["error"]

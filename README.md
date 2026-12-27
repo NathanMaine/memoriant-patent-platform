@@ -191,15 +191,22 @@ LLM_BASE_URL=http://localhost:11434/v1
   also be set to listen on the network. These servers have no authentication by
   default, so use trusted networks only.
 - **Docker Compose:** `localhost` inside the container is the container itself.
-  Leave `LLM_BASE_URL` unset to reach Ollama on the Docker host, or set it to
-  `http://<ai-server-ip>:11434/v1`. On Linux, Ollama on the host also needs
-  `OLLAMA_HOST=0.0.0.0` to be reachable from a container.
+  Compose uses Ollama on the Docker host unless `.env` names another server, for
+  example `LLM_BASE_URL=http://<ai-server-ip>:11434/v1`. On Linux, Ollama on the
+  host also needs `OLLAMA_HOST=0.0.0.0` to be reachable from a container.
+- **API keys:** set `LLM_API_KEY` if your server asks for one. `OPENAI_API_KEY`
+  is sent only to `api.openai.com`, never to a local or other server.
 - **No CORS setting is needed:** the model is called by the API server, not by
   the browser.
 - **Long prompts:** Ollama cuts off input that exceeds its context window
   without an error. Raise it on the server with `OLLAMA_CONTEXT_LENGTH`.
 - Small models follow the requested output format less reliably, so check the
-  status of every result.
+  status of every result. In testing, an 8B model called a claim anticipated
+  while listing an element the reference lacked: do not rely on its verdicts.
+- **When the model cannot be reached** or returns nothing, `/analyze` and
+  `/draft` answer 502 and `/pipeline` reports `failed`, naming the server URL.
+  If it happens during the final review, the draft is kept and the check is
+  listed as not run.
 - Prior art search calls public patent APIs over the internet with your query
   text, whichever model you use.
 

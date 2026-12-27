@@ -1,12 +1,14 @@
 """The API uses a local server unless a cloud provider is selected."""
 
+from pathlib import Path
+
 import pytest
 
 from api import deps
 
 VARIABLES = (
     "LLM_PROVIDER", "LLM_MODEL", "LLM_ENDPOINT", "LLM_BASE_URL", "LLM_API_KEY", "CLAUDE_MODEL",
-    "OLLAMA_BASE_URL", "VLLM_BASE_URL", "LM_STUDIO_BASE_URL", "OPENAI_API_KEY",
+    "OLLAMA_BASE_URL", "VLLM_BASE_URL", "LM_STUDIO_BASE_URL", "OPENAI_API_KEY", "LLM_DEFAULT_BASE_URL",
     "ANTHROPIC_API_KEY", "EMBEDDING_PROVIDER", "EMBEDDING_MODEL",
 )
 
@@ -52,10 +54,34 @@ def test_documented_per_server_variables_work(monkeypatch, name, variable):
     assert str(llm()._client.base_url) == "http://localhost:9999/v1/"
 
 
-def test_generic_compatible_provider_still_takes_openai_key(monkeypatch):
+@pytest.mark.parametrize("url", [None, "http://localhost:1234/v1", "https://api.openai.com.example.net/v1"])
+def test_openai_key_is_not_sent_to_any_other_server(monkeypatch, url):
     monkeypatch.setenv("LLM_PROVIDER", "openai_compat")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-SECRET")
+    if url:
+        monkeypatch.setenv("LLM_BASE_URL", url)
+    assert llm()._client.api_key == "not-needed"
+
+
+def test_openai_key_is_used_for_openai_itself(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai_compat")
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.openai.com/v1")
     monkeypatch.setenv("OPENAI_API_KEY", "compat-key")
     assert llm()._client.api_key == "compat-key"
+
+
+def test_container_default_never_overrides_a_configured_server(monkeypatch):
+    monkeypatch.setenv("LLM_DEFAULT_BASE_URL", "http://host.docker.internal:11434/v1")
+    assert str(llm()._client.base_url) == "http://host.docker.internal:11434/v1/"
+    monkeypatch.setenv("LLM_PROVIDER", "vllm")
+    monkeypatch.setenv("VLLM_BASE_URL", "http://localhost:9999")
+    assert str(llm()._client.base_url) == "http://localhost:9999/v1/"
+
+
+def test_compose_sets_only_the_fallback_address():
+    compose = (Path(__file__).parents[2] / "docker-compose.yml").read_text()
+    assert "LLM_DEFAULT_BASE_URL: http://host.docker.internal:11434/v1" in compose
+    assert "LLM_BASE_URL:" not in compose
 
 
 def test_claude_is_opt_in_and_ignores_the_local_model_name(monkeypatch):

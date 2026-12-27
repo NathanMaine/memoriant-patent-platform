@@ -2,13 +2,11 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 
-type LLMProvider = 'claude' | 'ollama' | 'vllm' | 'lmstudio';
+type LLMProvider = 'ollama' | 'vllm' | 'lm_studio' | 'openai_compat' | 'claude';
 type SearchProvider = 'patentsview' | 'uspto_odp' | 'serpapi';
 
 interface ProviderConfig {
-  llm_provider: LLMProvider;
-  llm_endpoint?: string;
-  llm_model?: string;
+  llm?: { provider?: LLMProvider; endpoint?: string | null; model?: string };
   search_providers: SearchProvider[];
   api_keys: Record<string, string>;
 }
@@ -20,10 +18,11 @@ interface ApiKeyState {
 }
 
 const LLM_PROVIDERS: Array<{ value: LLMProvider; label: string; requiresEndpoint: boolean }> = [
-  { value: 'claude', label: 'Anthropic Claude (Cloud)', requiresEndpoint: false },
   { value: 'ollama', label: 'Ollama (Local)', requiresEndpoint: true },
   { value: 'vllm', label: 'vLLM (Self-hosted)', requiresEndpoint: true },
-  { value: 'lmstudio', label: 'LM Studio (Local)', requiresEndpoint: true },
+  { value: 'lm_studio', label: 'LM Studio (Local)', requiresEndpoint: true },
+  { value: 'openai_compat', label: 'Other OpenAI-compatible server', requiresEndpoint: true },
+  { value: 'claude', label: 'Anthropic Claude (Cloud)', requiresEndpoint: false },
 ];
 
 const SEARCH_PROVIDERS: Array<{ value: SearchProvider; label: string; description: string }> = [
@@ -45,7 +44,7 @@ function maskKey(key: string): string {
 export function Settings() {
   const navigate = useNavigate();
 
-  const [llmProvider, setLlmProvider] = useState<LLMProvider>('claude');
+  const [llmProvider, setLlmProvider] = useState<LLMProvider>('ollama');
   const [llmEndpoint, setLlmEndpoint] = useState('');
   const [llmModel, setLlmModel] = useState('');
   const [searchProviders, setSearchProviders] = useState<SearchProvider[]>(['patentsview', 'uspto_odp']);
@@ -59,9 +58,9 @@ export function Settings() {
     async function loadConfig() {
       try {
         const config = await api.getConfig() as ProviderConfig;
-        setLlmProvider(config.llm_provider ?? 'claude');
-        setLlmEndpoint(config.llm_endpoint ?? '');
-        setLlmModel(config.llm_model ?? '');
+        setLlmProvider(config.llm?.provider ?? 'ollama');
+        setLlmEndpoint(config.llm?.endpoint ?? '');
+        setLlmModel(config.llm?.model ?? '');
         setSearchProviders(config.search_providers ?? ['patentsview', 'uspto_odp']);
 
         const initialKeys: Record<string, ApiKeyState> = {};
@@ -172,7 +171,10 @@ export function Settings() {
           <div className="space-y-6">
             {/* LLM Provider */}
             <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6">
-              <h2 className="text-base font-semibold text-gray-900 mb-4">Language Model Provider</h2>
+              <h2 className="text-base font-semibold text-gray-900 mb-1">Language Model Provider</h2>
+              <p className="text-xs text-gray-400 mb-4">
+                Set by the server: change LLM_PROVIDER, LLM_BASE_URL and LLM_MODEL in its .env file and restart it.
+              </p>
 
               <div className="space-y-4">
                 <div>
@@ -197,7 +199,7 @@ export function Settings() {
                       type="url"
                       value={llmEndpoint}
                       onChange={(e) => setLlmEndpoint(e.target.value)}
-                      placeholder="http://localhost:11434"
+                      placeholder="http://localhost:11434/v1"
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-gray-900"
                     />
                     <p className="text-xs text-gray-400 mt-1">
@@ -216,7 +218,7 @@ export function Settings() {
                       llmProvider === 'claude'
                         ? 'claude-3-5-sonnet-20241022'
                         : llmProvider === 'ollama'
-                        ? 'qwen2.5:72b'
+                        ? 'llama3.1:8b'
                         : 'model-name'
                     }
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-gray-900"
@@ -292,7 +294,7 @@ export function Settings() {
               </button>
 
               {saveSuccess && (
-                <p className="text-sm text-green-600 font-medium">Settings saved successfully.</p>
+                <p className="text-sm text-amber-600 font-medium">Sent, but the server does not store settings yet. Use its .env file.</p>
               )}
               {saveError && (
                 <p className="text-sm text-red-600">{saveError}</p>

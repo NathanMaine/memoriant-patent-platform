@@ -15,6 +15,7 @@ from api.middleware.correlation import CorrelationMiddleware
 from api.middleware.rate_limit import RateLimitMiddleware
 from api.routes import analyze, config, draft, examiner, health, pipeline, search
 from api.schemas.errors import ErrorResponse
+from core.llm.base import LLMCallError
 
 logger = structlog.get_logger(__name__)
 
@@ -107,6 +108,20 @@ async def http_exception_handler(request: Request, exc: HTTPException):
         content=ErrorResponse(
             error=str(exc.detail),
             code=code,
+            request_id=request_id,
+        ).model_dump(),
+    )
+
+
+@app.exception_handler(LLMCallError)
+async def llm_call_error_handler(request: Request, exc: LLMCallError):
+    request_id = getattr(request.state, "request_id", None)
+    logger.error("error.llm", request_id=request_id, error=str(exc))
+    return JSONResponse(
+        status_code=502,
+        content=ErrorResponse(
+            error=str(exc),
+            code="LLM_UNAVAILABLE",
             request_id=request_id,
         ).model_dump(),
     )
