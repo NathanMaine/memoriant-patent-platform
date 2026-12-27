@@ -14,6 +14,34 @@ Built for [Memoriant](https://github.com/NathanMaine) — self-hosted, model-agn
 
 ---
 
+<!-- current-status:start -->
+## Current status
+
+Last update applied: 2026-12-27.
+
+**Changed in this update**
+
+- The language model runs on your own OpenAI-compatible server (Ollama by default). Claude is used only with `LLM_PROVIDER=claude`, and your OpenAI key is sent only to api.openai.com.
+- A model that cannot be reached, or replies without an answer, is now an error (the API answers 502). Before, it could show up as a patent finding or a placeholder draft.
+- Drafting reads more of what local models write: Markdown headings, list-style claims and several embodiment layouts.
+- The web Settings page shows the server's real model settings.
+- Updated `.gitignore`.
+
+**Checked**
+
+- Python 3.12 on macOS (Apple silicon): a clean install, the web build and 912 tests pass (4 skipped).
+- With Llama 3.1 8B Instruct (Q4_K_M) on Ollama, each of the three drafters read as many claims and embodiments as the model wrote.
+
+**Known issues**
+
+- A numbered claim or embodiment header that cannot be read fails the whole draft. Run it again.
+- If `OPENAI_ORG_ID` or `OPENAI_PROJECT_ID` is set in your shell, it is sent to your local server too.
+
+**Not checked**
+
+- The full Docker stack, LM Studio, vLLM, the Claude option, and the analyzers against a live model.
+<!-- current-status:end -->
+
 ## What It Does
 
 ```
